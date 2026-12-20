@@ -1,0 +1,37 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091"
+	},
+	"id": "rafael.replay-bot",
+	"name": "Replay Bot",
+	"version": "v0.1.0",
+	"developer": "Rafael",
+	"description": "Records a run and replays it tick by tick, for showcases.",
+	"tags": ["gameplay", "offline"],
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3"
+	},
+	"settings": {
+		"record-key": {
+			"type": "keybind",
+			"name": "Record on / off",
+			"default": "F7",
+			"category": "gameplay"
+		},
+		"play-key": {
+			"type": "keybind",
+			"name": "Replay on / off",
+			"default": "F8",
+			"category": "gameplay"
+		},
+		"show-label": {
+			"type": "bool",
+			"name": "Show status label",
+			"description": "Shows REC / PLAY in the top left corner during a level.",
+			"default": true
+		}
+	}
+}
