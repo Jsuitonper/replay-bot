@@ -8,21 +8,25 @@ public:
     static Bot& get();
 
     State state() const { return m_state; }
-    bool isInjecting() const { return m_injecting; }
-    // Vrai dès que le bot a joué pendant cette tentative : rien ne doit être sauvegardé.
+    // Vrai dès que le bot a joué ou que le ralenti a servi : rien ne doit être sauvegardé.
     bool isUnsafe() const { return m_unsafe; }
     Macro const& macro() const { return m_macro; }
     std::string statusText() const;
+    float speed() const;
 
     // Commandes (touches ou menu pause)
     void toggleRecord();
     void togglePlay();
+    bool startPlayback();  // false s'il n'y a pas de run pour ce niveau
+    void stop(bool restart);
     void saveMacro();
+    void toggleSlow();
+    void stepFrame();   // fige le jeu, puis avance d'un tick à chaque appel
+    void resumeTime();
 
     // Appelées par les hooks
-    void onLevelOpened();
-    void onLevelClosed();
-    void beforeUpdate(PlayLayer* layer);
+    void reset();
+    bool beforeUpdate(PlayLayer* layer, float& dt);  // false si le jeu est figé
     void beforeReset(PlayLayer* layer);
     void afterReset(PlayLayer* layer);
     void onQueue(PlayLayer* layer);
@@ -36,14 +40,25 @@ private:
     State m_state = State::Off;
     Macro m_macro;
     size_t m_nextInput = 0;
+    size_t m_nextAnchor1 = 0;
+    size_t m_nextAnchor2 = 0;
     size_t m_nextCheck = 0;
     bool m_injecting = false;
     bool m_resetting = false;
+    bool m_fromStart = true;
     bool m_unsafe = false;
     bool m_restartQueued = false;
+
+    bool m_slow = false;
+    bool m_frozen = false;
+    int m_steps = 0;
+    bool m_timeCheated = false;
+    bool m_audioChanged = false;
+
     float m_desyncPercent = -1.f;
     uint32_t m_ticks = 0;
-    uint32_t m_queueCalls = 0;
+    uint32_t m_fixes = 0;
+    float m_biggestFix = 0.f;
 
     // Options de clic du joueur, remises en place quand le bot s'arrête
     bool m_optionsSaved = false;
@@ -54,4 +69,8 @@ private:
     void injectUntil(PlayLayer* layer, uint32_t frame);
     void press(PlayLayer* layer, bool down, int button, bool player1);
     void seedRandom(uint64_t salt) const;
+    void follow(PlayLayer* layer, PlayerObject* player, std::vector<MacroAnchor> const& anchors, size_t& next);
+    void followChecks(PlayLayer* layer);
+    void reportDesync(PlayLayer* layer, float dx, float dy);
+    void applyAudio();
 };

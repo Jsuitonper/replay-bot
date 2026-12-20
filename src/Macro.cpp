@@ -1,21 +1,43 @@
 #include "Macro.hpp"
+#include <Geode/utils/base64.hpp>
 
 using namespace geode::prelude;
 
-constexpr int FORMAT_VERSION = 1;
+constexpr int FORMAT_VERSION = 2;
+
+static std::string packAnchors(std::vector<MacroAnchor> const& anchors) {
+    return base64::encode(std::span(
+        reinterpret_cast<uint8_t const*>(anchors.data()), anchors.size() * sizeof(MacroAnchor)
+    ));
+}
+
+static Result<std::vector<MacroAnchor>> unpackAnchors(std::string const& text) {
+    GEODE_UNWRAP_INTO(auto bytes, base64::decode(text));
+    if (bytes.size() % sizeof(MacroAnchor) != 0) return Err("Truncated anchors in macro");
+    std::vector<MacroAnchor> anchors(bytes.size() / sizeof(MacroAnchor));
+    if (!bytes.empty()) std::memcpy(anchors.data(), bytes.data(), bytes.size());
+    return Ok(std::move(anchors));
+}
 
 bool Macro::matches(GJGameLevel* level) const {
     return level && levelID == level->m_levelID.value() && levelName == std::string(level->m_levelName);
 }
 
 void Macro::truncate(uint32_t frame) {
-    std::erase_if(inputs, [frame](auto const& i) { return i.frame >= frame; });
-    std::erase_if(checks, [frame](auto const& c) { return c.frame >= frame; });
+    // Tout est trié par frame : il suffit de couper la fin.
+    auto cut = [frame](auto& list) {
+        while (!list.empty() && list.back().frame >= frame) list.pop_back();
+    };
+    cut(inputs);
+    cut(anchors1);
+    cut(anchors2);
+    cut(checks);
 }
 
-bool Macro::isHeld(size_t count, int button, bool player1) const {
+bool Macro::isHeld(size_t count, int button, bool player1, bool twoPlayer) const {
     for (size_t i = std::min(count, inputs.size()); i-- > 0;) {
-        if (inputs[i].button == button && inputs[i].player1 == player1) return inputs[i].down;
+        auto const& input = inputs[i];
+        if (input.button == button && (!twoPlayer || input.player1 == player1)) return input.down;
     }
     return false;
 }
@@ -25,9 +47,13 @@ asp::fs::Path Macro::folder() {
 }
 
 asp::fs::Path Macro::pathFor(int levelID, std::string const& levelName) {
+    return folder() / fmt::format("{}-{}.json", levelID, safeName(levelName));
+}
+
+std::string Macro::safeName(std::string const& name) {
     std::string safe;
-    for (unsigned char c : levelName) safe += std::isalnum(c) ? static_cast<char>(c) : '_';
-    return folder() / fmt::format("{}-{}.json", levelID, safe);
+    for (unsigned char c : name) safe += std::isalnum(c) ? static_cast<char>(c) : '_';
+    return safe;
 }
 
 Result<> Macro::save() const {
@@ -40,14 +66,6 @@ Result<> Macro::save() const {
         entry.push(i.down);
         inputList.push(std::move(entry));
     }
-    auto checkList = matjson::Value::array();
-    for (auto const& c : checks) {
-        auto entry = matjson::Value::array();
-        entry.push(c.frame);
-        entry.push(c.x);
-        entry.push(c.y);
-        checkList.push(std::move(entry));
-    }
 
     auto json = matjson::Value::object();
     json["format"] = FORMAT_VERSION;
@@ -56,7 +74,8 @@ Result<> Macro::save() const {
     json["seed"] = std::to_string(seed);  // en texte : un uint64 ne tient pas dans un nombre JSON
     json["completed"] = completed;
     json["inputs"] = std::move(inputList);
-    json["checks"] = std::move(checkList);
+    json["anchors1"] = packAnchors(anchors1);
+    json["anchors2"] = packAnchors(anchors2);
 
     GEODE_UNWRAP(file::createDirectoryAll(folder()));
     auto path = pathFor(levelID, levelName);
@@ -74,7 +93,7 @@ Result<Macro> Macro::load(GJGameLevel* level) {
     GEODE_UNWRAP_INTO(auto json, file::readJson(path));
 
     GEODE_UNWRAP_INTO(int format, json["format"].asInt());
-    if (format != FORMAT_VERSION) return Err("Unsupported macro format {}", format);
+    if (format < 1 || format > FORMAT_VERSION) return Err("Unsupported macro format {}", format);
 
     Macro macro;
     GEODE_UNWRAP_INTO(macro.levelID, json["level-id"].asInt());
@@ -93,6 +112,13 @@ Result<Macro> Macro::load(GJGameLevel* level) {
         macro.inputs.push_back({
             static_cast<uint32_t>(frame), static_cast<uint8_t>(button), player1, down
         });
+    }
+    if (format >= 2) {
+        GEODE_UNWRAP_INTO(auto packed1, json["anchors1"].asString());
+        GEODE_UNWRAP_INTO(auto packed2, json["anchors2"].asString());
+        GEODE_UNWRAP_INTO(macro.anchors1, unpackAnchors(packed1));
+        GEODE_UNWRAP_INTO(macro.anchors2, unpackAnchors(packed2));
+        return Ok(std::move(macro));
     }
     GEODE_UNWRAP_INTO(auto checkList, json["checks"].asArray());
     for (auto const& entry : checkList) {

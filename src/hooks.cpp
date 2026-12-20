@@ -1,4 +1,7 @@
 #include "Bot.hpp"
+#include "Exporter.hpp"
+#include <Geode/modify/CCScheduler.hpp>
+#include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGameLevel.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -10,13 +13,42 @@ static PlayLayer* asPlayLayer(GJBaseGameLayer* layer) {
     return static_cast<GJBaseGameLayer*>(play) == layer ? play : nullptr;
 }
 
+class $modify(BotScheduler, CCScheduler) {
+    // En dernier, pour passer après les speedhacks des autres mods : l'export impose son propre temps.
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityPre("cocos2d::CCScheduler::update", Priority::Last);
+    }
+
+    void update(float dt) {
+        if (this != CCDirector::get()->getScheduler()) return CCScheduler::update(dt);
+
+        auto& exporter = Exporter::get();
+        if (exporter.isActive()) {
+            exporter.runFrame([this](float step) { CCScheduler::update(step); });
+            return;
+        }
+        auto play = PlayLayer::get();
+        bool inGame = play && !play->m_isPaused;
+        CCScheduler::update(inGame ? dt * Bot::get().speed() : dt);
+    }
+};
+
+class $modify(BotAudioEngine, FMODAudioEngine) {
+    void update(float dt) {
+        FMODAudioEngine::update(dt);
+        Exporter::get().onMusicPulse(this);
+    }
+};
+
 class $modify(BotGameLayer, GJBaseGameLayer) {
     static void onModify(auto& self) {
         (void)self.setHookPriorityPre("GJBaseGameLayer::handleButton", Priority::First);
     }
 
     void update(float dt) {
-        if (auto play = asPlayLayer(this)) Bot::get().beforeUpdate(play);
+        if (auto play = asPlayLayer(this)) {
+            if (!Bot::get().beforeUpdate(play, dt)) return;
+        }
         GJBaseGameLayer::update(dt);
     }
 
@@ -55,7 +87,8 @@ class $modify(BotPlayLayer, PlayLayer) {
     }
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
-        Bot::get().onLevelOpened();
+        Exporter::get().cancel("level closed");
+        Bot::get().reset();
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
         auto status = Label::create("", "bigFont.fnt");
@@ -67,6 +100,7 @@ class $modify(BotPlayLayer, PlayLayer) {
         status->setZOrder(100);
         this->addChild(status);
         m_fields->m_status = status;
+        Exporter::get().registerStatusNode(status);
         return true;
     }
 
@@ -85,17 +119,20 @@ class $modify(BotPlayLayer, PlayLayer) {
         Bot::get().beforeReset(this);
         PlayLayer::resetLevel();
         Bot::get().afterReset(this);
+        Exporter::get().onReset(this);
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (object != m_anticheatSpike) this->protectSave();
         PlayLayer::destroyPlayer(player, object);
+        if (player && player->m_isDead) Exporter::get().cancel("the replay died");
     }
 
     void levelComplete() {
         this->protectSave();
         PlayLayer::levelComplete();
         Bot::get().onComplete(this);
+        Exporter::get().onComplete();
     }
 
     void postUpdate(float dt) {
@@ -103,7 +140,8 @@ class $modify(BotPlayLayer, PlayLayer) {
 
         auto status = m_fields->m_status;
         if (!status) return;
-        auto text = Mod::get()->getSettingValue<bool>("show-label") ? Bot::get().statusText() : "";
+        auto text = Exporter::get().isActive() ? Exporter::get().statusText()
+            : Mod::get()->getSettingValue<bool>("show-label") ? Bot::get().statusText() : "";
         if (text == m_fields->m_statusText) return;
         m_fields->m_statusText = text;
         status->setText(text);
@@ -112,8 +150,18 @@ class $modify(BotPlayLayer, PlayLayer) {
         );
     }
 
+    void pauseGame(bool unfocused) {
+        if (Exporter::get().isActive()) {
+            if (unfocused) return;  // on peut faire autre chose pendant l'export
+            Exporter::get().cancel("paused");
+        }
+        PlayLayer::pauseGame(unfocused);
+    }
+
     void onQuit() {
-        Bot::get().onLevelClosed();
+        Exporter::get().cancel("level closed");
+        Exporter::get().registerStatusNode(nullptr);
+        Bot::get().reset();
         PlayLayer::onQuit();
     }
 };

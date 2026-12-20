@@ -8,7 +8,18 @@ struct MacroInput {
     bool down;
 };
 
-// Position du joueur relevée pendant l'enregistrement, pour détecter une désync.
+// Trajectoire exacte du joueur, relevée à chaque tick.
+struct MacroAnchor {
+    uint32_t frame;
+    float x;
+    float y;
+    float rotation;
+    double yVelocity;
+    double xVelocity;  // plateformer uniquement
+};
+static_assert(sizeof(MacroAnchor) == 32);
+
+// Ancien format (v0.1) : une position tous les 30 ticks, sans vitesse.
 struct MacroCheck {
     uint32_t frame;
     float x;
@@ -21,15 +32,19 @@ struct Macro {
     uint64_t seed = 0;
     bool completed = false;
     std::vector<MacroInput> inputs;
+    std::vector<MacroAnchor> anchors1;
+    std::vector<MacroAnchor> anchors2;
     std::vector<MacroCheck> checks;
 
     bool matches(GJGameLevel* level) const;
     void truncate(uint32_t frame);
     // État (appuyé ou non) d'un bouton après les `count` premiers inputs.
-    bool isHeld(size_t count, int button, bool player1) const;
+    // Hors mode 2 joueurs, les deux touches commandent le même joueur.
+    bool isHeld(size_t count, int button, bool player1, bool twoPlayer) const;
 
     geode::Result<> save() const;
     static geode::Result<Macro> load(GJGameLevel* level);
     static asp::fs::Path folder();
     static asp::fs::Path pathFor(int levelID, std::string const& levelName);
+    static std::string safeName(std::string const& name);
 };

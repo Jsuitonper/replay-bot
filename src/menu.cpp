@@ -1,4 +1,5 @@
 #include "Bot.hpp"
+#include "Exporter.hpp"
 #include <Geode/loader/SettingV3.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -9,7 +10,7 @@ class BotPopup : public Popup {
     Ref<PauseLayer> m_pauseLayer;
 
     bool init(PauseLayer* pauseLayer) {
-        if (!Popup::init(260.f, 190.f)) return false;
+        if (!Popup::init(260.f, 220.f)) return false;
         m_pauseLayer = pauseLayer;
         this->setTitle("Replay Bot");
 
@@ -22,14 +23,14 @@ class BotPopup : public Popup {
             : std::string("No run for this level yet");
         auto label = Label::create(info, "chatFont.fnt");
         label->setScale(.7f);
-        label->setPosition(m_mainLayer->getContentWidth() / 2, 145.f);
+        label->setPosition(m_mainLayer->getContentWidth() / 2, 175.f);
         m_mainLayer->addChild(label);
 
         auto menu = CCMenu::create();
-        menu->setContentSize({ 220.f, 120.f });
+        menu->setContentSize({ 220.f, 150.f });
         menu->setAnchorPoint({ .5f, .5f });
         menu->ignoreAnchorPointForPosition(false);
-        menu->setPosition(m_mainLayer->getContentWidth() / 2, 75.f);
+        menu->setPosition(m_mainLayer->getContentWidth() / 2, 88.f);
         menu->setLayout(ColumnLayout::create()->setAxisReverse(true)->setGap(6.f));
 
         this->addButton(menu, bot.state() == Bot::State::Recording ? "Stop recording" : "Record", [this] {
@@ -40,11 +41,12 @@ class BotPopup : public Popup {
             Bot::get().togglePlay();
             this->resumeGame();
         });
-        this->addButton(menu, "Save run", [] { Bot::get().saveMacro(); });
-        this->addButton(menu, "Open folder", [] {
-            (void)file::createDirectoryAll(Macro::folder());
-            file::openFolder(Macro::folder());
+        this->addButton(menu, "Export MP4", [this] {
+            Exporter::get().start();
+            this->resumeGame();
         });
+        this->addButton(menu, "Settings", [] { openSettingsPopup(Mod::get()); });
+        this->addButton(menu, "Save run", [] { Bot::get().saveMacro(); });
 
         m_mainLayer->addChild(menu);
         menu->updateLayout();
@@ -96,18 +98,21 @@ class $modify(BotPauseLayer, PauseLayer) {
 
 static bool canUseKeys() {
     auto play = PlayLayer::get();
-    return play && !play->m_isPaused;
+    return play && !play->m_isPaused && !Exporter::get().isActive();
+}
+
+static void onKey(char const* setting, void (Bot::*action)(), bool canRepeat = false) {
+    listenForKeybindSettingPresses(setting, [action, canRepeat](Keybind const&, bool down, bool repeat, double) {
+        if (!down || (repeat && !canRepeat) || !canUseKeys()) return ListenerResult::Propagate;
+        (Bot::get().*action)();
+        return ListenerResult::Stop;
+    });
 }
 
 $on_mod(Loaded) {
-    listenForKeybindSettingPresses("record-key", [](Keybind const&, bool down, bool repeat, double) {
-        if (!down || repeat || !canUseKeys()) return ListenerResult::Propagate;
-        Bot::get().toggleRecord();
-        return ListenerResult::Stop;
-    });
-    listenForKeybindSettingPresses("play-key", [](Keybind const&, bool down, bool repeat, double) {
-        if (!down || repeat || !canUseKeys()) return ListenerResult::Propagate;
-        Bot::get().togglePlay();
-        return ListenerResult::Stop;
-    });
+    onKey("record-key", &Bot::toggleRecord);
+    onKey("play-key", &Bot::togglePlay);
+    onKey("slow-key", &Bot::toggleSlow);
+    onKey("step-key", &Bot::stepFrame, true);
+    onKey("resume-key", &Bot::resumeTime);
 }
