@@ -31,6 +31,12 @@ struct Macro {
     std::string levelName;
     uint64_t seed = 0;
     bool completed = false;
+    // Runs importées de ToastyReplay
+    static constexpr int UNKNOWN_SHIFT = 1000;
+    bool toastyRng = false;
+    uint32_t toastySeed = 0;
+    int anchorShift = 0;  // décalage entre leurs positions et nos ticks, trouvé au premier replay
+    std::string source = "replay-bot";
     std::vector<MacroInput> inputs;
     std::vector<MacroAnchor> anchors1;
     std::vector<MacroAnchor> anchors2;

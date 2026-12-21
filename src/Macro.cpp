@@ -73,6 +73,9 @@ Result<> Macro::save() const {
     json["level-name"] = levelName;
     json["seed"] = std::to_string(seed);  // en texte : un uint64 ne tient pas dans un nombre JSON
     json["completed"] = completed;
+    json["source"] = source;
+    if (toastyRng) json["toasty-seed"] = toastySeed;
+    if (anchorShift != 0) json["anchor-shift"] = anchorShift;
     json["inputs"] = std::move(inputList);
     json["anchors1"] = packAnchors(anchors1);
     json["anchors2"] = packAnchors(anchors2);
@@ -101,6 +104,12 @@ Result<Macro> Macro::load(GJGameLevel* level) {
     GEODE_UNWRAP_INTO(auto seed, json["seed"].asString());
     GEODE_UNWRAP_INTO(macro.seed, numFromString<uint64_t>(seed));
     macro.completed = json["completed"].asBool().unwrapOr(false);
+    macro.source = json["source"].asString().unwrapOr("replay-bot");
+    if (json.contains("toasty-seed")) {
+        macro.toastyRng = true;
+        macro.toastySeed = static_cast<uint32_t>(json["toasty-seed"].asUInt().unwrapOr(0));
+    }
+    macro.anchorShift = static_cast<int>(json["anchor-shift"].asInt().unwrapOr(0));
 
     GEODE_UNWRAP_INTO(auto inputList, json["inputs"].asArray());
     for (auto const& entry : inputList) {

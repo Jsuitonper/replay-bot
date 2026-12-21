@@ -1,4 +1,5 @@
 #include "Bot.hpp"
+#include "ToastyImport.hpp"
 #include <Geode/utils/random.hpp>
 
 using namespace geode::prelude;
@@ -141,16 +142,19 @@ bool Bot::startPlayback() {
     auto layer = PlayLayer::get();
     if (!layer) return false;
 
-    // La run terminée en mémoire d'abord, sinon celle du disque
+    // La run terminée en mémoire d'abord, sinon celle du disque, sinon un replay ToastyReplay
     if (!m_macro.matches(layer->m_level) || !m_macro.completed) {
         auto loaded = Macro::load(layer->m_level);
         if (loaded) {
             m_macro = std::move(loaded).unwrap();
         }
         else if (!m_macro.matches(layer->m_level) || m_macro.inputs.empty()) {
-            log::warn("No macro: {}", loaded.unwrapErr());
-            notify("No recorded run for this level", NotificationIcon::Error);
-            return false;
+            log::info("No macro: {}", loaded.unwrapErr());
+            this->importToasty(false);
+            if (!m_macro.matches(layer->m_level) || m_macro.inputs.empty()) {
+                notify("No recorded run for this level", NotificationIcon::Error);
+                return false;
+            }
         }
     }
     setState(State::Playing);
@@ -160,6 +164,29 @@ bool Bot::startPlayback() {
 void Bot::stop(bool restart) {
     setState(State::Off);
     m_restartQueued = restart;
+}
+
+void Bot::importToasty(bool replace) {
+    auto layer = PlayLayer::get();
+    if (!layer) return;
+    auto path = toasty_import::findFor(layer->m_level);
+    if (!path) {
+        if (replace) notify("No ToastyReplay replay for this level", NotificationIcon::Error);
+        return;
+    }
+    auto converted = toasty_import::convert(*path);
+    if (!converted) {
+        log::error("Import failed for {}: {}", path->string(), converted.unwrapErr());
+        notify("Unable to import: " + converted.unwrapErr(), NotificationIcon::Error);
+        return;
+    }
+    m_macro = std::move(converted).unwrap();
+    // Le niveau en cours fait foi, même si le replay avait un autre nom ou ID 0.
+    m_macro.levelID = layer->m_level->m_levelID.value();
+    m_macro.levelName = layer->m_level->m_levelName;
+    if (auto res = m_macro.save(); !res) log::error("Unable to save the import: {}", res.unwrapErr());
+    notify("ToastyReplay run imported", NotificationIcon::Success);
+    if (replace && m_state == State::Playing) setState(State::Playing);
 }
 
 void Bot::saveMacro() {
@@ -222,6 +249,12 @@ bool Bot::beforeUpdate(PlayLayer* layer, float& dt) {
 // Le hasard du jeu dépend du framerate. On le refixe à chaque tick pour que
 // les random triggers donnent la même chose à l'enregistrement et au replay.
 void Bot::seedRandom(uint64_t salt) const {
+    if (m_macro.toastyRng) {
+        if (auto layer = PlayLayer::get()) {
+            GameToolbox::fast_srand(toasty_import::lockedSeed(m_macro.toastySeed, layer->m_gameState.m_currentProgress));
+        }
+        return;
+    }
     uint64_t z = m_macro.seed + salt * 0x9E3779B97F4A7C15ull;
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
@@ -248,6 +281,11 @@ void Bot::afterReset(PlayLayer* layer) {
     m_ticks = 0;
     m_fixes = 0;
     m_biggestFix = 0.f;
+    m_calibrationSamples = 0;
+    std::fill(std::begin(m_shiftError), std::end(m_shiftError), 0.f);
+    std::fill(std::begin(m_velocityError), std::end(m_velocityError), 0.f);
+    std::fill(std::begin(m_shiftSamples), std::end(m_shiftSamples), 0);
+    if (m_state == State::Playing && m_macro.toastyRng) seedRandom(0);
     auto frame = currentFrame(layer);
     bool twoPlayer = isTwoPlayer(layer);
 
@@ -337,6 +375,10 @@ void Bot::afterTick(PlayLayer* layer) {
         this->followChecks(layer);
         return;
     }
+    if (m_macro.anchorShift == Macro::UNKNOWN_SHIFT) {
+        this->calibrate(layer);
+        return;
+    }
     this->follow(layer, layer->m_player1, m_macro.anchors1, m_nextAnchor1);
     if (dual) this->follow(layer, layer->m_player2, m_macro.anchors2, m_nextAnchor2);
 }
@@ -352,6 +394,55 @@ void Bot::reportDesync(PlayLayer* layer, float dx, float dy) {
 
 // Remet le joueur sur la trajectoire enregistrée. Après un checkpoint de practice,
 // le jeu peut être décalé d'une fraction d'unité : sans ça, l'écart grandit.
+// Les positions de ToastyReplay ne sont pas datées comme les nôtres : on cherche le
+// décalage qui colle parfaitement au début de la run, avant de corriger quoi que ce soit.
+void Bot::calibrate(PlayLayer* layer) {
+    auto const& anchors = m_macro.anchors1;
+    auto player = layer->m_player1;
+    auto frame = static_cast<int64_t>(currentFrame(layer));
+    auto pos = player->getPosition();
+    bool counted = false;
+    for (size_t i = 0; i < std::size(SHIFTS); i++) {
+        auto target = frame + SHIFTS[i];
+        auto it = std::lower_bound(anchors.begin(), anchors.end(), target, [](MacroAnchor const& a, int64_t f) { return a.frame < f; });
+        // Il manque parfois une position : on saute simplement ce tick.
+        if (it == anchors.end() || it->frame != target) continue;
+        m_shiftSamples[i]++;
+        m_shiftError[i] = std::max(m_shiftError[i], std::max(std::abs(it->x - pos.x), std::abs(it->y - pos.y)));
+        m_velocityError[i] = std::max(m_velocityError[i], static_cast<float>(std::abs(it->yVelocity - player->m_yVelocity)));
+        counted = true;
+    }
+    if (!counted || ++m_calibrationSamples < 120) return;
+
+    size_t best = 0;
+    for (size_t i = 0; i < std::size(SHIFTS); i++) {
+        if (m_shiftSamples[i] < 60) m_shiftError[i] = 1e9f;
+        if (m_shiftError[i] < m_shiftError[best]) best = i;
+    }
+    auto summary = fmt::format("{}", fmt::join(std::vector<float>(std::begin(m_shiftError), std::end(m_shiftError)), ", "));
+    if (m_shiftError[best] > 0.01f || m_velocityError[best] > 0.01f) {
+        // Pas de correspondance exacte : on rejoue les inputs seuls, sans corriger.
+        log::warn("Imported anchors don't match (errors {}, velocity {:.4f}): inputs only", summary, m_velocityError[best]);
+        m_macro.anchors1.clear();
+        m_macro.anchors2.clear();
+        m_macro.anchorShift = 0;
+    }
+    else {
+        m_macro.anchorShift = -SHIFTS[best];
+        log::info("Imported anchors aligned with shift {} (errors {})", m_macro.anchorShift, summary);
+        for (auto* list : { &m_macro.anchors1, &m_macro.anchors2 }) {
+            for (auto& anchor : *list) anchor.frame = static_cast<uint32_t>(static_cast<int64_t>(anchor.frame) + m_macro.anchorShift);
+        }
+    }
+    if (auto res = m_macro.save(); !res) log::error("Unable to save the calibration: {}", res.unwrapErr());
+    // Reprend le suivi au bon endroit
+    auto index = [frame](auto const& list) -> size_t {
+        return std::lower_bound(list.begin(), list.end(), static_cast<uint32_t>(frame + 1), [](auto const& a, uint32_t f) { return a.frame < f; }) - list.begin();
+    };
+    m_nextAnchor1 = index(m_macro.anchors1);
+    m_nextAnchor2 = index(m_macro.anchors2);
+}
+
 void Bot::follow(PlayLayer* layer, PlayerObject* player, std::vector<MacroAnchor> const& anchors, size_t& next) {
     auto frame = currentFrame(layer);
     while (next < anchors.size() && anchors[next].frame < frame) next++;

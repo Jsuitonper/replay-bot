@@ -20,6 +20,7 @@ public:
     bool startPlayback();  // false s'il n'y a pas de run pour ce niveau
     void stop(bool restart);
     void saveMacro();
+    void importToasty(bool replace);
     void toggleSlow();
     void stepFrame();   // fige le jeu, puis avance d'un tick à chaque appel
     void resumeTime();
@@ -60,6 +61,13 @@ private:
     uint32_t m_fixes = 0;
     float m_biggestFix = 0.f;
 
+    // Calibrage des positions d'une run importée
+    static constexpr int SHIFTS[] = { -6, -4, -2, 0, 2, 4, 6 };
+    int m_calibrationSamples = 0;
+    float m_shiftError[std::size(SHIFTS)] = {};
+    float m_velocityError[std::size(SHIFTS)] = {};
+    int m_shiftSamples[std::size(SHIFTS)] = {};
+
     // Options de clic du joueur, remises en place quand le bot s'arrête
     bool m_optionsSaved = false;
     bool m_clickBetweenSteps = false;
@@ -71,6 +79,7 @@ private:
     void seedRandom(uint64_t salt) const;
     void follow(PlayLayer* layer, PlayerObject* player, std::vector<MacroAnchor> const& anchors, size_t& next);
     void followChecks(PlayLayer* layer);
+    void calibrate(PlayLayer* layer);
     void reportDesync(PlayLayer* layer, float dx, float dy);
     void applyAudio();
 };

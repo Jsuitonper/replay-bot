@@ -10,7 +10,7 @@ class BotPopup : public Popup {
     Ref<PauseLayer> m_pauseLayer;
 
     bool init(PauseLayer* pauseLayer) {
-        if (!Popup::init(260.f, 220.f)) return false;
+        if (!Popup::init(260.f, 245.f)) return false;
         m_pauseLayer = pauseLayer;
         this->setTitle("Replay Bot");
 
@@ -23,14 +23,14 @@ class BotPopup : public Popup {
             : std::string("No run for this level yet");
         auto label = Label::create(info, "chatFont.fnt");
         label->setScale(.7f);
-        label->setPosition(m_mainLayer->getContentWidth() / 2, 175.f);
+        label->setPosition(m_mainLayer->getContentWidth() / 2, 200.f);
         m_mainLayer->addChild(label);
 
         auto menu = CCMenu::create();
-        menu->setContentSize({ 220.f, 150.f });
+        menu->setContentSize({ 220.f, 175.f });
         menu->setAnchorPoint({ .5f, .5f });
         menu->ignoreAnchorPointForPosition(false);
-        menu->setPosition(m_mainLayer->getContentWidth() / 2, 88.f);
+        menu->setPosition(m_mainLayer->getContentWidth() / 2, 98.f);
         menu->setLayout(ColumnLayout::create()->setAxisReverse(true)->setGap(6.f));
 
         this->addButton(menu, bot.state() == Bot::State::Recording ? "Stop recording" : "Record", [this] {
@@ -46,6 +46,7 @@ class BotPopup : public Popup {
             this->resumeGame();
         });
         this->addButton(menu, "Settings", [] { openSettingsPopup(Mod::get()); });
+        this->addButton(menu, "Import ToastyReplay", [] { Bot::get().importToasty(true); });
         this->addButton(menu, "Save run", [] { Bot::get().saveMacro(); });
 
         m_mainLayer->addChild(menu);
