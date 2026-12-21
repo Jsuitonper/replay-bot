@@ -112,7 +112,8 @@ std::optional<asp::fs::Path> toasty_import::findFor(GJGameLevel* level) {
     std::optional<asp::fs::Path> byName;
 
     for (auto const& path : files.unwrap()) {
-        if (path.extension() != ".ttr3") continue;
+        // L'extension est donnée sans le point
+        if (path.extension() != "ttr3") continue;
         // Seul le début du fichier sert à reconnaître le niveau.
         auto bytes = file::readBinary(path);
         if (!bytes) continue;

@@ -7,7 +7,7 @@
 	},
 	"id": "rafael.replay-bot",
 	"name": "Replay Bot",
-	"version": "v0.3.0",
+	"version": "v0.3.1",
 	"developer": "Rafael",
 	"description": "Records a run and replays it tick by tick, for showcases.",
 	"tags": [
